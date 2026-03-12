@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<weibos>
+    <weibo id="1">
+        <sentence id="1" emotion="happiness">今天天气真好！</sentence>
+    </weibo>
+    <weibo id="2">
+        <sentence id="1" emotion="anger">气死我了！</sentence>
+    </weibo>
+</weibos>

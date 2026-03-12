@@ -1,0 +1,41 @@
+import torch
+import os
+
+class Config:
+    # Model Configuration
+    MODEL_NAME = "hfl/chinese-roberta-wwm-ext"
+    NUM_CLASSES = 6
+    MAX_LEN = 128
+    
+    # Path Configuration
+    ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    DATA_PATH = os.path.join(ROOT_DIR, 'weibo_senti.csv')
+    MODEL_SAVE_PATH = os.path.join(ROOT_DIR, 'saved_models')
+    BEST_MODEL_NAME = 'best_model.pth'
+    
+    # Training Configuration
+    SEED = 42
+    BATCH_SIZE = 32
+    EPOCHS = 5
+    LEARNING_RATE = 2e-5
+    PATIENCE = 3
+    
+    # Device
+    DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    
+    # Label Mapping
+    # 0:Fear, 1:Disgust, 2:Happiness, 3:Surprise, 4:Sadness, 5:Anger
+    ID2LABEL = {
+        0: "Fear (恐惧)",
+        1: "Disgust (厌恶)",
+        2: "Happiness (喜悦)",
+        3: "Surprise (惊讶)",
+        4: "Sadness (悲伤)",
+        5: "Anger (愤怒)"
+    }
+    LABEL2ID = {v: k for k, v in ID2LABEL.items()}
+    
+    @staticmethod
+    def ensure_dirs():
+        if not os.path.exists(Config.MODEL_SAVE_PATH):
+            os.makedirs(Config.MODEL_SAVE_PATH)

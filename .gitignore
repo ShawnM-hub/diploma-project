@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environment
+.venv/
+venv/
+ENV/
+env/
+
+# Data and Models
+*.pth
+*.pt
+*.csv
+saved_models/
+
+# Gradio/Temp
+flagged/
+
+# OS/IDEs
+.DS_Store
+.idea/
+.vscode/
+
+# Agent Context
+.gemini/
