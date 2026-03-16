@@ -40,7 +40,7 @@ def fetch_comments(aid, max_count=1000):
     """
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Cookie': "enable_web_push=DISABLE; DedeUserID=193033441; DedeUserID__ckMd5=b923afffbcdee11c; enable_feed_channel=ENABLE; fingerprint=2e4388007ee45d593016d29ccacf36d4; rpdid=|(JJmYYJmYml0J'u~R~R||m~Y; LIVE_BUVID=AUTO2517512963925412; header_theme_version=OPEN; theme-tip-show=SHOWED; theme-avatar-tip-show=SHOWED; buvid_fp=14bb22783e4a4a4249e7ed37c3dd2739; hit-dyn-v2=1; PVID=1; _uuid=51CBAE1010-A685-AEFF-91E1-3FE4A712664489259infoc; buvid3=E9C2939F-6D4E-E19A-F516-6D0221E66C2D57481infoc; b_nut=1766892357; buvid4=C6A19C45-F0E0-40C1-B6D7-FBF61CD6D6D320049-026012913-jDfeHT8xyPRySiXkNZfF4w%3D%3D; CURRENT_QUALITY=0; bili_ticket=eyJhbGciOiJIUzI1NiIsImtpZCI6InMwMyIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3NzM1OTY1MzcsImlhdCI6MTc3MzMzNzI3NywicGx0IjotMX0.BuKQ1D-gwaZKPzckJwEnEhG9i3o7Vn_VRJaMaYcmkk0; bili_ticket_expires=1773596477; SESSDATA=1f908a24%2C1788889340%2Cd995c%2A31CjB6J0PeykxTVwtJ-ICsgLJjCXqraQYQ4RI8MWqeashlkIuvUGA-O-IBOGLVhhDIOJESVkJHd2ljMXAtSDAxd0JnYy1NS1BQZmprQlFneENrTmpOSXdENHdfeElGekpIY2NrWll1RmNpVjlwUmRSOEN4eFNMQkRxdnoyQ2RHbEZzSmREbGY1cmVnIIEC; bili_jct=c68bacff7d548277859d7295736d9665; home_feed_column=5; browser_resolution=1699-935; sid=8txb4njo; CURRENT_FNVAL=4048; b_lsid=25A880C7_19CE3690F3B; bp_t_offset_193033441=1178983327504269312"
+        'Referer': 'https://www.bilibili.com/'
     }
     
     comments = []

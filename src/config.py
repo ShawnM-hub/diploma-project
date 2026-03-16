@@ -19,6 +19,7 @@ class Config:
     EPOCHS = 5
     LEARNING_RATE = 2e-5
     PATIENCE = 3
+    FOCAL_GAMMA = 2.0
     
     # Device
     DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')

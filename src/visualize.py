@@ -36,45 +36,91 @@ def generate_wordcloud(texts, sentiments, labels_map):
     """
     生成分6种情感颜色的词云 HTML
     """
-    # 颜色映射字典
+    # 颜色映射字典（饱和度更高、更美观的配色）
     color_map = {
-        0: "purple",   # Fear 恐惧
-        1: "brown",    # Disgust 厌恶
-        2: "red",      # Happiness 喜悦
-        3: "orange",   # Surprise 惊讶
-        4: "gray",     # Sadness 悲伤
-        5: "blue"      # Anger 愤怒
+        0: "#9B59B6",   # Fear 恐惧 — 紫色
+        1: "#E67E22",   # Disgust 厌恶 — 橙棕
+        2: "#E74C3C",   # Happiness 喜悦 — 红色
+        3: "#F1C40F",   # Surprise 惊讶 — 金黄
+        4: "#7F8C8D",   # Sadness 悲伤 — 灰色
+        5: "#3498DB"    # Anger 愤怒 — 蓝色
     }
+    import os
     
-    WORDS_IGNORE = {'可以', '这个', '没有', '就是', '还是', '我们', '你们', '他们', '什么', '怎么', '觉得'}
+    # 尝试加载百度停用词表
+    stopwords_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "baidu_stopwords.txt")
+    WORDS_IGNORE = set()
+    if os.path.exists(stopwords_path):
+        with open(stopwords_path, "r", encoding="utf-8") as f:
+            WORDS_IGNORE = set([word.strip() for word in f.readlines()])
+            
+    # 如果停用词表不存在或为空，提供基础兜底
+    if not WORDS_IGNORE:
+        WORDS_IGNORE = {'可以', '这个', '没有', '就是', '还是', '我们', '你们', '他们', '什么', '怎么', '觉得', '真的', '一个', '这么', '那么', '出来', '所以', '这', '那', '就', '都', '啊', '了', '吧', '呢'}
+    else:
+        # 将一些额外的自定义词也强行加入
+        WORDS_IGNORE.update(['视频', '大家', '现在', '不是', '其实', '这种', '时候', '知道', '看到', '这样', '然后', '自己', '感觉', '很多', '还是', '因为', '觉得', '不过', '但是'])
     
     # 按情感汇总词
-    words_by_sentiment = defaultdict(list)
+    word_sentiment_counts = defaultdict(lambda: defaultdict(int))
+    import re
     
     for text, sentiment in zip(texts, sentiments):
-        words = jieba.lcut(text)
+        # 剔除网名和 at 引用
+        text = re.sub(r'回复\s*@.*?:', '', text)
+        text = re.sub(r'@\S+', '', text)
+        # 仅保留中文、英文和数字进行分词，允许如 y2k, hhh 等英文词
+        clean_text = ''.join(re.findall(r'[\u4e00-\u9fa5a-zA-Z0-9]+', text))
+        words = jieba.lcut(clean_text)
         words = [w for w in words if len(w) > 1 and w not in WORDS_IGNORE]
-        words_by_sentiment[sentiment].extend(words)
+        for w in words:
+            word_sentiment_counts[w][sentiment] += 1
+            
+    # 计算所有词的全局合并频数
+    overall_counts = {word: sum(counts.values()) for word, counts in word_sentiment_counts.items()}
+    # 获取全部文本中出现次数最多的前 100 个词
+    top_words = sorted(overall_counts.items(), key=lambda x: x[1], reverse=True)[:100]
+    
+    all_data = []
+    
+    # 集中归纳所有词频与特有颜色，并入一层 data，防止多个 add() 系列产生的重叠现象
+    for word, total_count in top_words:
+        # 该词最倾向于哪种预测情感（票数最高的那个类）
+        dominant_sentiment = max(word_sentiment_counts[word].items(), key=lambda x: x[1])[0]
+        color = color_map.get(dominant_sentiment, "black")
         
+        all_data.append({
+            "name": word,
+            "value": total_count,
+            "textStyle": {"color": color}
+        })
+            
     c = WordCloud(init_opts=opts.InitOpts(theme=ThemeType.LIGHT, width="100%", height="450px"))
     
-    # 逐个情感加入词云，每种情感取前20个高频词
-    for sentiment_id, words in words_by_sentiment.items():
-        if not words:
-            continue
-        counts = Counter(words).most_common(20)
-        label_name = labels_map.get(sentiment_id, str(sentiment_id)).split(' ')[0]
-        color = color_map.get(sentiment_id, "black")
-        
-        c.add(
-            series_name=label_name,
-            data_pair=counts,
-            word_size_range=[15, 60],
-            textstyle_opts=opts.TextStyleOpts(color=color)
-        )
+    c.add(
+        series_name="分类关联词",
+        data_pair=[("placeholder", 1)],
+        word_size_range=[14, 72]
+    )
+    
+    import random
+    random.shuffle(all_data)
+
+    # 底层覆盖：纯水平排列、填满矩形
+    series_opt = c.options.get("series")[0]
+    series_opt["data"] = all_data
+    series_opt["rotationRange"] = [0, 0]
+    series_opt["rotationStep"] = 0
+    series_opt["width"] = "95%"
+    series_opt["height"] = "90%"
+    series_opt["left"] = "center"
+    series_opt["top"] = "center"
+    series_opt["gridSize"] = 6
+    series_opt["shape"] = "square"
+    series_opt["drawOutOfBound"] = False
         
     c.set_global_opts(
-        title_opts=opts.TitleOpts(title="情感词频 (不同颜色代表不同情感极性)"),
+        title_opts=opts.TitleOpts(title="情感词频分布", pos_left="center"),
         tooltip_opts=opts.TooltipOpts(is_show=True)
     )
     return wrap_html(c)
@@ -86,7 +132,7 @@ def generate_trend_line(times, sentiments, labels_map):
     """
     df = pd.DataFrame({'time': pd.to_datetime(times), 'sentiment': sentiments})
     # 按小时聚合
-    df['hour'] = df['time'].dt.floor('H')
+    df['hour'] = df['time'].dt.floor('h')
     
     # 按照情感分类统计每小时数量
     pivot_df = df.groupby(['hour', 'sentiment']).size().unstack(fill_value=0)
@@ -103,7 +149,8 @@ def generate_trend_line(times, sentiments, labels_map):
         line.add_yaxis(label_name, pivot_df[col].tolist(), is_smooth=True, label_opts=opts.LabelOpts(is_show=False))
         
     line.set_global_opts(
-        title_opts=opts.TitleOpts(title="情感发布时间趋势"),
+        title_opts=opts.TitleOpts(title="情感发布时间趋势", pos_top="2%"),
+        legend_opts=opts.LegendOpts(pos_top="8%"), # 将时间趋势的上图例向下避让标题，或让开位置
         xaxis_opts=opts.AxisOpts(axislabel_opts=opts.LabelOpts(rotate=45)),
         yaxis_opts=opts.AxisOpts(name="评论数"),
         tooltip_opts=opts.TooltipOpts(trigger="axis")
@@ -120,10 +167,10 @@ def generate_pie_chart(sentiments, labels_map):
     
     pie = (
         Pie(init_opts=opts.InitOpts(theme=ThemeType.LIGHT, width="100%", height="450px"))
-        .add("", data_pair, radius=["30%", "65%"])
+        .add("", data_pair, radius=["30%", "60%"], center=["60%", "65%"])
         .set_global_opts(
-            title_opts=opts.TitleOpts(title="评论情感整体分布"),
-            legend_opts=opts.LegendOpts(orient="vertical", pos_top="15%", pos_left="2%")
+            title_opts=opts.TitleOpts(title="评论情感整体分布", pos_top="8%"),
+            legend_opts=opts.LegendOpts(orient="vertical", pos_top="25%", pos_left="0%")
         )
         .set_series_opts(label_opts=opts.LabelOpts(formatter="{b}: {c} ({d}%)"))
     )

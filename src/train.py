@@ -11,6 +11,7 @@ from src.config import Config
 from src.dataset import create_data_loader, load_data
 from src.model import SentimentClassifier
 from src.utils import set_seed, compute_metrics, plot_history
+from src.loss import FocalLoss
 
 from tqdm import tqdm
 
@@ -116,8 +117,8 @@ def train():
         num_training_steps=total_steps
     )
 
-    # Use Standard Cross Entropy Loss
-    loss_fn = nn.CrossEntropyLoss().to(device)
+    # Use Focal Loss to handle class imbalance
+    loss_fn = FocalLoss(gamma=Config.FOCAL_GAMMA).to(device)
     
     # Training Loop
     history = defaultdict(list)

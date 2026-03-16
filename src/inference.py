@@ -29,6 +29,7 @@ class SentimentAnalyzer:
             add_special_tokens=True,
             return_token_type_ids=False,
             padding='max_length',
+            truncation=True,
             return_attention_mask=True,
             return_tensors='pt',
         )

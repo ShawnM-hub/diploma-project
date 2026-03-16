@@ -4,8 +4,13 @@ import pandas as pd
 from src.inference import SentimentAnalyzer
 from src.config import Config
 from src.visualize import generate_wordcloud, generate_trend_line, generate_pie_chart, get_high_risk_comments
+from src.db import init_db, save_comments, list_analyzed_videos, get_comments_by_aid, delete_video_comments, clear_all_comments
 from bilibili_comments import extract_bvid, get_aid, fetch_comments, save_to_csv
 import torch
+
+# Initialize Database
+print("Initializing SQLite Database...")
+init_db()
 
 # Initialize Analyzer
 print("Initializing Analyzer for UI...")
@@ -33,32 +38,35 @@ def analyze_text(text):
 
 def analyze_video(url, max_comments=100):
     """
-    抓取视频评论并生成所有的可视化图表
-    限制抓取100条进行快速演示（可调整参数）
+    抓取 B 站视频评论并进行情感分析
+    默认获取前 100 条热门/最新评论进行分析
     """
+    error_btn = gr.update(interactive=True, value="🚀 开始视频情感分析", variant="stop")
+    success_btn = gr.update(interactive=True, value="✅ 视频情感分析完成", variant="primary")
+    
     if not url:
-        return "<h3 style='color:red'>请输入有效的B站视频链接</h3>", "", "", pd.DataFrame()
+        return "<h3 style='color:red'>请输入有效的 B 站视频链接</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
         
     bvid = extract_bvid(url)
     if not bvid:
-        return "<h3 style='color:red'>无法提取BVID，请检查链接格式</h3>", "", "", pd.DataFrame()
+        return "<h3 style='color:red'>无法识别 BVID，请检查链接内容</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
         
     aid = get_aid(bvid)
     if not aid:
-        return "<h3 style='color:red'>提取AID失败，视频可能不存在</h3>", "", "", pd.DataFrame()
+        return "<h3 style='color:red'>获取 AID 失败，无法进行评论抓取</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
         
-    # 爬取评论
+    # 获取评论
     comments = fetch_comments(aid, max_count=max_comments)
     if not comments:
-        return "<h3 style='color:yellow'>该视频没有读取到评论，可能受限或无评论</h3>", "", "", pd.DataFrame()
+        return "<h3 style='color:yellow'>抓取到的有效评论为空或被反爬拦截</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
     
-    # 自动保存一份到本地 CSV
+    # 临时存储到 CSV
     save_to_csv(comments, "comments.csv")
     
     texts = [c['Message'] for c in comments]
     times = [c['Time'] for c in comments]
     
-    # 批量推理
+    # 全部预测
     sentiments = []
     probs_list = []
     for text in texts:
@@ -66,15 +74,77 @@ def analyze_video(url, max_comments=100):
         sentiments.append(res['class'])
         probs_list.append(res['probs'])
         
-    # 生成可视化
+    # 保存至 SQLite 进行持久化 (INSERT OR IGNORE 处理重复)
+    print(f"Saving {len(comments)} comments to SQLite database...")
+    save_comments(aid, comments, sentiments, probs_list, Config.ID2LABEL)
+        
+    # 生成可视化结果
     html_wordcloud = generate_wordcloud(texts, sentiments, Config.ID2LABEL)
     html_trend = generate_trend_line(times, sentiments, Config.ID2LABEL)
     html_pie = generate_pie_chart(sentiments, Config.ID2LABEL)
     
-    # 提取高危评论
+    # 高危言论表
     df_risk = get_high_risk_comments(comments, sentiments, probs_list, Config.ID2LABEL)
     
-    return html_wordcloud, html_trend, html_pie, df_risk
+    return html_wordcloud, html_trend, html_pie, df_risk, gr.update(visible=True), success_btn
+
+# --- 分析历史管理函数 ---
+
+def load_history_list():
+    """从数据库加载已分析视频列表"""
+    videos = list_analyzed_videos()
+    if not videos:
+        return gr.update(choices=[], value=None), "暂无分析记录"
+    
+    options = [f"{v['aid']} (共{v['comment_count']}条, 最近:{v['latest_comment_time']})" for v in videos]
+    return gr.update(choices=options, value=None), f"成功加载 {len(options)} 条历史记录"
+
+def load_history(selected_option):
+    """加载选中的历史数据并回显"""
+    if not selected_option:
+        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), "请先选择历史记录"
+    
+    aid = selected_option.split(' ')[0]
+    comments = get_comments_by_aid(aid)
+    
+    if not comments:
+        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), "该记录数据为空"
+    
+    texts = [c['message'] for c in comments]
+    times = [c['comment_time'] for c in comments]
+    sentiments = [Config.LABEL2ID.get(c['sentiment_label'], 0) for c in comments]
+    # 构建伪 probs (为了复用 visualization 逻辑)
+    probs_list = []
+    for c in comments:
+        p = [0.0] * Config.NUM_CLASSES
+        idx = Config.LABEL2ID.get(c['sentiment_label'], 0)
+        p[idx] = c['confidence']
+        probs_list.append(p)
+
+    # 构造原格式 comments 以便复用 get_high_risk_comments
+    orig_comments = [{'Username': c['username'], 'Message': c['message'], 'Likes': c['likes'], 'Time': c['comment_time']} for c in comments]
+
+    html_wordcloud = generate_wordcloud(texts, sentiments, Config.ID2LABEL)
+    html_trend = generate_trend_line(times, sentiments, Config.ID2LABEL)
+    html_pie = generate_pie_chart(sentiments, Config.ID2LABEL)
+    df_risk = get_high_risk_comments(orig_comments, sentiments, probs_list, Config.ID2LABEL)
+    
+    return html_wordcloud, html_trend, html_pie, df_risk, gr.update(visible=True), f"已成功回显 AID: {aid} 的分析结果"
+
+def delete_history(selected_option):
+    """删除选中记录"""
+    if not selected_option:
+        return gr.update(), "未选中记录"
+    aid = selected_option.split(' ')[0]
+    delete_video_comments(aid)
+    # 重新加载列表
+    new_choices_update, msg = load_history_list()
+    return new_choices_update, f"已删除 AID: {aid} 的所有分析数据"
+
+def clear_all_history():
+    """清空所有记录"""
+    clear_all_comments()
+    return gr.update(choices=[], value=None), "已清空全部分析历史"
 
 # Setup Gradio Interface with Custom Theme
 theme = gr.themes.Soft(
@@ -94,84 +164,98 @@ with gr.Blocks(title="情感分析系统", theme=theme, css=css) as demo:
     with gr.Column(elem_classes="container"):
         gr.Markdown(
             """
-            # 🎭 中文细粒度情感分析与舆情监测系统
-            ### 基于 **Roberta-wwm** | 支持 **6种** 核心情感分类 | 专注评论数据分析与高危预警
+            # 🚀 跨模态文本情感分析与舆情监测系统
+            ### 模型架构 **Roberta-wwm** | 支持 **6类** 精细情感分析 | 实时分析 B 站舆情风险
             """,
             elem_classes="header-text"
         )
         
         with gr.Tabs():
-            with gr.TabItem("📋 单条文本分析"):
+            with gr.TabItem("💡 单文本深度分析"):
                 with gr.Row(variant="panel", equal_height=True):
                     with gr.Column(scale=1):
                         input_text = gr.Textbox(
-                            label="📝 输入文本 (Input Text)",
-                            placeholder="在这里输入一段中文评论，例如：这家店的味道真是太棒了！",
+                            label="⚖️ 待分析文本 (Input Text)",
+                            placeholder="请输入一段需要分析的文本，例如：“这电影太烂了，真是浪费时间！”",
                             lines=5
                         )
                         
                         with gr.Row():
-                            clear_btn = gr.Button("🗑️ 清空", variant="secondary")
-                            submit_btn = gr.Button("🚀 开始分析 (Analyze)", variant="primary", scale=2)
+                            clear_btn = gr.Button("🗑️ 清 空", variant="secondary")
+                            submit_btn = gr.Button("🔍 开始分析 (Analyze)", variant="primary", scale=2)
 
-                        gr.Markdown("### 💡 点击下方示例快速试用：")
+                        gr.Markdown("### 📊 测试用例·典型实例展示")
                         gr.Examples(
                             examples=[
-                                ["食堂饭菜里竟然吃出一只苍蝇，太恶心了，瞬间没胃口。", "Disgust (厌恶)"],
-                                ["虽然这次考砸了，但只要努力复习，下次一定能过！加油！", "Happiness (喜悦)"],
-                                ["天哪！竟然中了年会一等奖！简直不敢相信我的运气！", "Surprise (惊讶)"],
-                                ["家里出了这么大的事，我真的不知道该怎么办了，好绝望...", "Sadness (悲伤)"],
-                                ["楼上装修大周末的也不停，吵得人头都要炸了！有没有公德心啊！", "Anger (愤怒)"],
-                                ["不想活了，感觉这个世界没有任何留恋的。", "Sadness (悲伤)"] # High Risk Example
+                                ["这饭菜难吃极了，厨师根本不会做菜吧", "Disgust (厌恶)"],
+                                ["考上心仪的大学了，今天真是太开心了！", "Happiness (喜悦)"],
+                                ["天哪，这种事情怎么可能发生？太离谱了", "Surprise (惊讶)"],
+                                ["努力了这么久还是失败了，心里空落落的...", "Sadness (悲伤)"],
+                                ["你到底在干什么？不要再来挑战我的底线！", "Anger (愤怒)"],
+                                ["我感觉身后总有人在跟着我，心里很发毛", "Sadness (悲伤)"] # High Risk Example
                             ],
                             inputs=input_text,
                             label=None
                         )
                         
                     with gr.Column(scale=1):
-                        output_label = gr.Label(label="🎯 分析结果 (Sentiment)", num_top_classes=1)
-                        output_conf = gr.Label(label="📊 详细置信度 (Confidence Score)", num_top_classes=7)
+                        output_label = gr.Label(label="🚩 预测分类 (Sentiment)", num_top_classes=1)
+                        output_conf = gr.Label(label="📈 置信分布 (Confidence Score)", num_top_classes=7)
                         
-                        with gr.Accordion("🔍 高级：查看语义特征向量 (Semantic Features)", open=False):
+                        with gr.Accordion("🧩 词向量语义特征预览 (Semantic Features)", open=False):
                             output_feats = gr.Textbox(
                                 label="[CLS] Token Vector (Top 20 dims)", 
                                 max_lines=3
                             )
 
-            with gr.TabItem("📺 B站视频舆情分析 (可视化)"):
+            with gr.TabItem("📺 B站视频分析 (舆情监测)"):
                 with gr.Row(variant="panel"):
                     with gr.Column(scale=3):
                         video_url = gr.Textbox(
-                            label="🔗 输入B站视频链接",
+                            label="📥 粘贴 B 站视频链接",
                             placeholder="例如: https://www.bilibili.com/video/BV1Zfc9zvEEb/",
                             lines=1
                         )
                     with gr.Column(scale=1):
-                        analyze_video_btn = gr.Button("📊 一键抓取并生成可视化报告", variant="primary", size="lg")
+                        analyze_video_btn = gr.Button("🚀 开启视频情感分析", variant="primary", size="lg")
                         
                 gr.Markdown("---")
                 
-                with gr.Row():
-                    with gr.Column(scale=1):
-                        gr.Markdown("### ☁️ 情感词频词云 (6种情绪专色)")
-                        cloud_html = gr.HTML(elem_classes="echart-box")
-                    with gr.Column(scale=1):
-                        gr.Markdown("### 🥏 评论情感整体占比")
-                        pie_html = gr.HTML(elem_classes="echart-box")
-                        
-                with gr.Row():
-                    with gr.Column(scale=1):
-                        gr.Markdown("### 📈 情感随时间发布趋势分布")
-                        trend_html = gr.HTML(elem_classes="echart-box")
-                        
-                with gr.Row():
-                    with gr.Column(scale=1):
-                        gr.Markdown("### 🚨 高危负面情绪评论预警 (按点赞排序)")
-                        risk_table = gr.Dataframe(
-                            headers=["用户名", "预测情感", "置信度", "评论内容", "点赞数", "时间"],
-                            interactive=False,
-                            wrap=True
-                        )
+                with gr.Column(visible=False) as result_area:
+                    with gr.Row():
+                        with gr.Column(scale=1):
+                            gr.Markdown("### 🍡 情感关联词云 (6类颜色映射)")
+                            cloud_html = gr.HTML(elem_classes="echart-box")
+                        with gr.Column(scale=1):
+                            gr.Markdown("### 🍰 评论情感比例分布")
+                            pie_html = gr.HTML(elem_classes="echart-box")
+                            
+                    with gr.Row():
+                        with gr.Column(scale=1):
+                            gr.Markdown("### 📈 情感时间趋势分布")
+                            trend_html = gr.HTML(elem_classes="echart-box")
+                            
+                    with gr.Row():
+                        with gr.Column(scale=1):
+                            gr.Markdown("### ⚠️ 高危言论预警列表 (按点赞排序)")
+                            risk_table = gr.Dataframe(
+                                headers=["用户名", "预测情感", "置信度", "评论内容", "点赞数", "时间"],
+                                interactive=False,
+                                wrap=True
+                            )
+                
+                # --- 分析历史区域 ---
+                with gr.Accordion("📂 分析历史 (History Records)", open=False):
+                    with gr.Row():
+                        history_dropdown = gr.Dropdown(label="已分析视频记录", choices=[], scale=3)
+                        refresh_hist_btn = gr.Button("🔄 刷新列表", scale=1)
+                    
+                    with gr.Row():
+                        load_hist_btn = gr.Button("📑 查看该记录", variant="primary")
+                        delete_hist_btn = gr.Button("🗑️ 删除该记录", variant="stop")
+                        clear_all_btn = gr.Button("🧨 清空所有记录", variant="stop")
+                    
+                    history_status = gr.Markdown("点击刷新查看历史记录")
 
         gr.Markdown(
             "© 2026 Chinese Sentiment Analysis Project | Powered by PyTorch, Gradio & Pyecharts",
@@ -185,20 +269,47 @@ with gr.Blocks(title="情感分析系统", theme=theme, css=css) as demo:
         outputs=[output_label, output_conf, output_feats]
     )
     
-    def clear_all():
+    def clear_all_inputs():
         return None, None, None, ""
         
     clear_btn.click(
-        fn=clear_all,
+        fn=clear_all_inputs,
         inputs=None,
         outputs=[input_text, output_label, output_conf, output_feats]
     )
     
-    # Event handlers for Tab 2
+    # Event handlers for Tab 2 (New Analysis)
     analyze_video_btn.click(
+        fn=lambda: (gr.update(interactive=False, value="⏳ 正在抓取并分析中，预计耗时..."), gr.update(visible=False)),
+        inputs=None,
+        outputs=[analyze_video_btn, result_area]
+    ).then(
         fn=analyze_video,
         inputs=[video_url],
-        outputs=[cloud_html, trend_html, pie_html, risk_table]
+        outputs=[cloud_html, trend_html, pie_html, risk_table, result_area, analyze_video_btn]
+    )
+    
+    # Event handlers for Tab 2 (History Management)
+    refresh_hist_btn.click(
+        fn=load_history_list,
+        outputs=[history_dropdown, history_status]
+    )
+    
+    load_hist_btn.click(
+        fn=load_history,
+        inputs=[history_dropdown],
+        outputs=[cloud_html, trend_html, pie_html, risk_table, result_area, history_status]
+    )
+    
+    delete_hist_btn.click(
+        fn=delete_history,
+        inputs=[history_dropdown],
+        outputs=[history_dropdown, history_status]
+    )
+    
+    clear_all_btn.click(
+        fn=clear_all_history,
+        outputs=[history_dropdown, history_status]
     )
 
 if __name__ == "__main__":
