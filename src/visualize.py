@@ -36,14 +36,13 @@ def generate_wordcloud(texts, sentiments, labels_map):
     """
     生成分6种情感颜色的词云 HTML
     """
-    # 颜色映射字典（饱和度更高、更美观的配色）
     color_map = {
         0: "#9B59B6",   # Fear 恐惧 — 紫色
-        1: "#E67E22",   # Disgust 厌恶 — 橙棕
+        1: "#7F8C8D",   # Disgust 厌恶 — 灰色
         2: "#E74C3C",   # Happiness 喜悦 — 红色
         3: "#F1C40F",   # Surprise 惊讶 — 金黄
-        4: "#7F8C8D",   # Sadness 悲伤 — 灰色
-        5: "#3498DB"    # Anger 愤怒 — 蓝色
+        4: "#3498DB",   # Sadness 悲伤 — 蓝色
+        5: "#2ECC71"    # Anger 愤怒 — 绿色
     }
     import os
     
@@ -121,8 +120,35 @@ def generate_wordcloud(texts, sentiments, labels_map):
         
     c.set_global_opts(
         title_opts=opts.TitleOpts(title="情感词频分布", pos_left="center"),
-        tooltip_opts=opts.TooltipOpts(is_show=True)
+        tooltip_opts=opts.TooltipOpts(is_show=True),
+        legend_opts=opts.LegendOpts(
+            is_show=True, 
+            pos_bottom="2%", 
+            pos_left="center", 
+            orient="horizontal"
+        )
     )
+    
+    # 手动注入图例序列：直接修改 options 字典以绕过 WordCloud.add 的限制
+    for sentiment_id, color in sorted(color_map.items()):
+        label_name = labels_map.get(sentiment_id, str(sentiment_id))
+        # 1. 在图例数据中注册
+        if label_name not in c.options["legend"][0]["data"]:
+            c.options["legend"][0]["data"].append(label_name)
+        
+        # 2. 注入一个空的辅助序列用于承载图例颜色
+        dummy_series = {
+            "type": "pie", # 使用 pie 类型，它是地理/坐标无关的，不会报错
+            "name": label_name,
+            "radius": 0, # 不显示
+            "center": ["50%", "50%"],
+            "data": [{"name": "", "value": 0}],
+            "itemStyle": {"color": color},
+            "label": {"show": False},
+            "labelLine": {"show": False},
+        }
+        c.options["series"].append(dummy_series)
+        
     return wrap_html(c)
 
 
@@ -139,18 +165,30 @@ def generate_trend_line(times, sentiments, labels_map):
     
     hours_str = [h.strftime('%m-%d %H:%M') for h in pivot_df.index]
     
+    # 统一颜色映射 (同步更新)
+    color_map = {
+        0: "#9B59B6", 1: "#7F8C8D", 2: "#E74C3C", 
+        3: "#F1C40F", 4: "#3498DB", 5: "#2ECC71"
+    }
+    
     line = Line(init_opts=opts.InitOpts(theme=ThemeType.LIGHT, width="100%", height="450px"))
     line.add_xaxis(hours_str)
     
     for col in pivot_df.columns:
         label_name = labels_map.get(col, f"Label {col}")
-        # 去取前面的英文名
         label_name = label_name.split(' ')[0]
-        line.add_yaxis(label_name, pivot_df[col].tolist(), is_smooth=True, label_opts=opts.LabelOpts(is_show=False))
+        color = color_map.get(col, "#000000")
+        line.add_yaxis(
+            label_name, 
+            pivot_df[col].tolist(), 
+            is_smooth=True, 
+            label_opts=opts.LabelOpts(is_show=False),
+            color=color # 设置线条颜色
+        )
         
     line.set_global_opts(
         title_opts=opts.TitleOpts(title="情感发布时间趋势", pos_top="2%"),
-        legend_opts=opts.LegendOpts(pos_top="8%"), # 将时间趋势的上图例向下避让标题，或让开位置
+        legend_opts=opts.LegendOpts(pos_top="8%"),
         xaxis_opts=opts.AxisOpts(axislabel_opts=opts.LabelOpts(rotate=45)),
         yaxis_opts=opts.AxisOpts(name="评论数"),
         tooltip_opts=opts.TooltipOpts(trigger="axis")
@@ -162,15 +200,25 @@ def generate_pie_chart(sentiments, labels_map):
     """
     生成情感分布饼图 HTML
     """
+    # 定义和词云一致的颜色映射
+    color_map = {
+        0: "#9B59B6", 1: "#7F8C8D", 2: "#E74C3C", 
+        3: "#F1C40F", 4: "#3498DB", 5: "#2ECC71"
+    }
+    
     counts = Counter(sentiments)
-    data_pair = [(labels_map.get(k, str(k)), v) for k, v in counts.items()]
+    # 按 ID 排序构建 data_pair，以便颜色按顺序对应
+    sorted_ids = sorted(counts.keys())
+    data_pair = [(labels_map.get(k, str(k)), counts[k]) for k in sorted_ids]
+    colors = [color_map.get(k, "#000000") for k in sorted_ids]
     
     pie = (
         Pie(init_opts=opts.InitOpts(theme=ThemeType.LIGHT, width="100%", height="450px"))
-        .add("", data_pair, radius=["30%", "60%"], center=["60%", "65%"])
+        .add("", data_pair, radius=["30%", "60%"], center=["50%", "55%"])
+        .set_colors(colors)  # 应用统一颜色
         .set_global_opts(
-            title_opts=opts.TitleOpts(title="评论情感整体分布", pos_top="8%"),
-            legend_opts=opts.LegendOpts(orient="vertical", pos_top="25%", pos_left="0%")
+            title_opts=opts.TitleOpts(title="评论情感整体分布", pos_top="5%", pos_left="center"),
+            legend_opts=opts.LegendOpts(is_show=False) # 隐藏饼图图例
         )
         .set_series_opts(label_opts=opts.LabelOpts(formatter="{b}: {c} ({d}%)"))
     )

@@ -4,7 +4,7 @@ import os
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data.db")
 
 def init_db():
-    """初始化数据库并创建数据表，同时执行必要的 migration"""
+    """?????????????????????????��???? migration"""
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.cursor()
         cursor.execute("""
@@ -21,25 +21,25 @@ def init_db():
             )
         """)
         conn.commit()
-    # 自动执行 migration（幂等，多次调用不会报错）
+    # ?????? migration????????��??��???????
     _migrate_unique_constraint()
 
 def _migrate_unique_constraint():
-    """将旧表的唯一约束从 (aid, username, comment_time) 迁移为 (aid, username, message)"""
+    """???????��?????? (aid, username, comment_time) ???? (aid, username, message)"""
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.cursor()
-        # 检查当前表的 CREATE 语句，判断是否需要 migration
+        # ??�n????? CREATE ????��??????? migration
         cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='comments'")
         row = cursor.fetchone()
         if row is None:
             return
         create_sql = row[0]
         if 'UNIQUE(aid, username, message)' in create_sql:
-            return  # 已是新约束，无需迁移
+            return  # ??????????????????
         if 'UNIQUE(aid, username, comment_time)' not in create_sql:
-            return  # 既不是旧的也不是新的，不处理
+            return  # ??????????????????????
 
-        print("[Migration] 正在将唯一约束从 (aid, username, comment_time) 迁移为 (aid, username, message)...")
+        print("[Migration] ?????��?????? (aid, username, comment_time) ???? (aid, username, message)...")
         cursor.execute("ALTER TABLE comments RENAME TO comments_old")
         cursor.execute("""
             CREATE TABLE comments (
@@ -60,10 +60,10 @@ def _migrate_unique_constraint():
         """)
         cursor.execute("DROP TABLE comments_old")
         conn.commit()
-        print("[Migration] 迁移完成。")
+        print("[Migration] ?????��?")
 
 def save_comments(aid, comments, sentiments, confidences, labels_map):
-    """批量将带有情感预测结果的评论数据持久化至数据库"""
+    """??????????????????????????????????????"""
     if not comments:
         return
         
@@ -91,7 +91,7 @@ def save_comments(aid, comments, sentiments, confidences, labels_map):
         conn.commit()
 
 def get_comments_by_aid(aid):
-    """获取指定视频的所有历史评论及情感分析结果"""
+    """?????????????????????????��??????"""
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
@@ -103,7 +103,7 @@ def get_comments_by_aid(aid):
     return [dict(row) for row in rows]
 
 def list_analyzed_videos(limit=50):
-    """获取有历史分析记录的视频 AID 列表（按最近写入排序）"""
+    """???????????????????? AID ?��????????��??????"""
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
@@ -119,7 +119,7 @@ def list_analyzed_videos(limit=50):
     return [dict(row) for row in rows]
 
 def delete_video_comments(aid):
-    """删除指定视频的全部评论记录"""
+    """????????????????????"""
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM comments WHERE aid = ?", (str(aid),))
@@ -128,7 +128,7 @@ def delete_video_comments(aid):
     return deleted
 
 def clear_all_comments():
-    """清空 comments 表的全部数据"""
+    """??? comments ???????????"""
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM comments")

@@ -8,6 +8,11 @@ from src.db import init_db, save_comments, list_analyzed_videos, get_comments_by
 from bilibili_comments import extract_bvid, get_aid, fetch_comments, save_to_csv
 import torch
 
+# Initialize Environment
+import os
+os.environ['KMP_DUPLICATE_LIB_OK'] = 'True'
+os.environ['NO_PROXY'] = 'localhost,127.0.0.1'
+
 # Initialize Database
 print("Initializing SQLite Database...")
 init_db()
@@ -45,7 +50,7 @@ def analyze_video(url, max_comments=100):
     success_btn = gr.update(interactive=True, value="✅ 视频情感分析完成", variant="primary")
     
     if not url:
-        return "<h3 style='color:red'>请输入有效的 B 站视频链接</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
+        return "<h3 style='color:red'>请输入有效的视频链接</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
         
     bvid = extract_bvid(url)
     if not bvid:
@@ -160,12 +165,12 @@ css = """
 .echart-box {width: 100%; height: 500px; border: 1px solid #eee; border-radius: 8px; margin-bottom: 10px; overflow: hidden}
 """
 
-with gr.Blocks(title="情感分析系统", theme=theme, css=css) as demo:
+with gr.Blocks(title="情感分析系统") as demo:
     with gr.Column(elem_classes="container"):
         gr.Markdown(
             """
             # 🚀 跨模态文本情感分析与舆情监测系统
-            ### 模型架构 **Roberta-wwm** | 支持 **6类** 精细情感分析 | 实时分析 B 站舆情风险
+            ### 模型架构 **Roberta-wwm** | 支持 **6类** 精细情感分析 | 实时分析舆情风险
             """,
             elem_classes="header-text"
         )
@@ -187,12 +192,12 @@ with gr.Blocks(title="情感分析系统", theme=theme, css=css) as demo:
                         gr.Markdown("### 📊 测试用例·典型实例展示")
                         gr.Examples(
                             examples=[
-                                ["这饭菜难吃极了，厨师根本不会做菜吧", "Disgust (厌恶)"],
                                 ["考上心仪的大学了，今天真是太开心了！", "Happiness (喜悦)"],
-                                ["天哪，这种事情怎么可能发生？太离谱了", "Surprise (惊讶)"],
                                 ["努力了这么久还是失败了，心里空落落的...", "Sadness (悲伤)"],
                                 ["你到底在干什么？不要再来挑战我的底线！", "Anger (愤怒)"],
-                                ["我感觉身后总有人在跟着我，心里很发毛", "Sadness (悲伤)"] # High Risk Example
+                                ["这饭菜难吃极了，厨师根本不会做菜吧", "Disgust (厌恶)"],
+                                ["天哪，这种事情怎么可能发生？太离谱了", "Surprise (惊讶)"],
+                                ["我感觉身后总有人在跟着我，心里很发毛", "Fear (恐惧)"]
                             ],
                             inputs=input_text,
                             label=None
@@ -210,11 +215,19 @@ with gr.Blocks(title="情感分析系统", theme=theme, css=css) as demo:
 
             with gr.TabItem("📺 B站视频分析 (舆情监测)"):
                 with gr.Row(variant="panel"):
-                    with gr.Column(scale=3):
+                    with gr.Column(scale=2):
                         video_url = gr.Textbox(
                             label="📥 粘贴 B 站视频链接",
-                            placeholder="例如: https://www.bilibili.com/video/BV1Zfc9zvEEb/",
+                            placeholder="例如: https://www.bilibili.com/video/BV*********/",
                             lines=1
+                        )
+                    with gr.Column(scale=1):
+                        max_comm_slider = gr.Slider(
+                            minimum=20, 
+                            maximum=1000, 
+                            step=20, 
+                            value=100, 
+                            label="🔢 抓取评论数量 (Max Comments)"
                         )
                     with gr.Column(scale=1):
                         analyze_video_btn = gr.Button("🚀 开启视频情感分析", variant="primary", size="lg")
@@ -245,9 +258,21 @@ with gr.Blocks(title="情感分析系统", theme=theme, css=css) as demo:
                             )
                 
                 # --- 分析历史区域 ---
-                with gr.Accordion("📂 分析历史 (History Records)", open=False):
+                with gr.Accordion("📂 分析历史 (History Records)", open=True):
                     with gr.Row():
-                        history_dropdown = gr.Dropdown(label="已分析视频记录", choices=[], scale=3)
+                        # 使用一个辅助函数在初始化时拉取一次列表
+                        def _init_history_choices():
+                            updates, _ = load_history_list()
+                            return updates["choices"], updates["value"]
+
+                        init_choices, init_value = _init_history_choices()
+                        
+                        history_dropdown = gr.Dropdown(
+                            label="已分析视频记录", 
+                            choices=init_choices, 
+                            value=init_value,
+                            scale=3
+                        )
                         refresh_hist_btn = gr.Button("🔄 刷新列表", scale=1)
                     
                     with gr.Row():
@@ -255,7 +280,9 @@ with gr.Blocks(title="情感分析系统", theme=theme, css=css) as demo:
                         delete_hist_btn = gr.Button("🗑️ 删除该记录", variant="stop")
                         clear_all_btn = gr.Button("🧨 清空所有记录", variant="stop")
                     
-                    history_status = gr.Markdown("点击刷新查看历史记录")
+                    # 动态初始化状态文本
+                    _, init_msg = load_history_list()
+                    history_status = gr.Markdown(init_msg)
 
         gr.Markdown(
             "© 2026 Chinese Sentiment Analysis Project | Powered by PyTorch, Gradio & Pyecharts",
@@ -285,7 +312,7 @@ with gr.Blocks(title="情感分析系统", theme=theme, css=css) as demo:
         outputs=[analyze_video_btn, result_area]
     ).then(
         fn=analyze_video,
-        inputs=[video_url],
+        inputs=[video_url, max_comm_slider],
         outputs=[cloud_html, trend_html, pie_html, risk_table, result_area, analyze_video_btn]
     )
     
@@ -313,6 +340,4 @@ with gr.Blocks(title="情感分析系统", theme=theme, css=css) as demo:
     )
 
 if __name__ == "__main__":
-    import os
-    os.environ['NO_PROXY'] = 'localhost,127.0.0.1'
-    demo.launch(server_name="127.0.0.1", server_port=7863)
+    demo.launch(server_name="127.0.0.1", server_port=7863, theme=theme, css=css)
