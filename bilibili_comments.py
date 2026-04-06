@@ -27,12 +27,12 @@ def get_aid(bvid):
         res.raise_for_status()
         data = res.json()
         if data['code'] == 0:
-            return data['data']['aid']
+            return data['data']['aid'], data['data']['title']
         else:
             print(f"获取视频信息失败，API 返回错误: {data['message']}")
     except Exception as e:
         print(f"请求请求视频信息异常: {e}")
-    return None
+    return None, None
 
 def fetch_comments(aid, max_count=1000):
     """
@@ -150,10 +150,10 @@ if __name__ == "__main__":
         print("错误：无法从链接中提取到有效的 BVID，请检查输入的链接格式。")
     else:
         print(f"成功提取 BVID: {bvid}")
-        aid = get_aid(bvid)
+        aid, title = get_aid(bvid)
         
         if aid:
-            print(f"成功获取视频 AID: {aid}")
+            print(f"成功获取视频 AID: {aid}, 标题: {title}")
             comments = fetch_comments(aid, max_count=1000)
             save_to_csv(comments)
         else:

@@ -3,13 +3,17 @@ import os
 
 class Config:
     # Model Configuration
-    MODEL_NAME = "hfl/chinese-roberta-wwm-ext"
-    NUM_CLASSES = 6
+    _base_model_name = "hfl/chinese-roberta-wwm-ext"
+    _local_model_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'saved_models', 'chinese-roberta-wwm-ext')
+    
+    # Priority: Local path > Online name
+    MODEL_NAME = _local_model_path if os.path.exists(_local_model_path) else _base_model_name
+    NUM_CLASSES = 7
     MAX_LEN = 128
     
     # Path Configuration
     ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    DATA_PATH = os.path.join(ROOT_DIR, 'weibo_senti.csv')
+    DATA_PATH = os.path.join(ROOT_DIR, 'sentiment_data.csv')
     MODEL_SAVE_PATH = os.path.join(ROOT_DIR, 'saved_models')
     BEST_MODEL_NAME = 'best_model.pth'
     
@@ -32,7 +36,8 @@ class Config:
         2: "Happiness (喜悦)",
         3: "Surprise (惊讶)",
         4: "Sadness (悲伤)",
-        5: "Anger (愤怒)"
+        5: "Anger (愤怒)",
+        6: "Neutral (中性)"
     }
     LABEL2ID = {v: k for k, v in ID2LABEL.items()}
     

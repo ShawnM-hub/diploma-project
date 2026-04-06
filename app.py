@@ -49,49 +49,67 @@ def analyze_video(url, max_comments=100):
     error_btn = gr.update(interactive=True, value="🚀 开始视频情感分析", variant="stop")
     success_btn = gr.update(interactive=True, value="✅ 视频情感分析完成", variant="primary")
     
-    if not url:
-        return "<h3 style='color:red'>请输入有效的视频链接</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
+    try:
+        if not url:
+            return "<h3 style='color:red'>请输入有效的视频链接</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn, None
+            
+        bvid = extract_bvid(url)
+        if not bvid:
+            return "<h3 style='color:red'>无法识别 BVID，请检查链接内容</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn, None
+            
+        aid, title = get_aid(bvid)
+        if not aid:
+            return "<h3 style='color:red'>获取 AID 失败，无法进行评论抓取</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn, None
+            
+        # 保存视频元数据（标题）
+        from src.db import save_video_meta
+        save_video_meta(aid, title)
+            
+        # 获取评论
+        comments = fetch_comments(aid, max_count=max_comments)
+        if not comments:
+            return "<h3 style='color:yellow'>抓取到的有效评论为空或被反爬拦截</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn, None
         
-    bvid = extract_bvid(url)
-    if not bvid:
-        return "<h3 style='color:red'>无法识别 BVID，请检查链接内容</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
+        # 临时存储到 CSV
+        save_to_csv(comments, "comments.csv")
         
-    aid = get_aid(bvid)
-    if not aid:
-        return "<h3 style='color:red'>获取 AID 失败，无法进行评论抓取</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
+        texts = [c['Message'] for c in comments]
+        times = [c['Time'] for c in comments]
         
-    # 获取评论
-    comments = fetch_comments(aid, max_count=max_comments)
-    if not comments:
-        return "<h3 style='color:yellow'>抓取到的有效评论为空或被反爬拦截</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn
-    
-    # 临时存储到 CSV
-    save_to_csv(comments, "comments.csv")
-    
-    texts = [c['Message'] for c in comments]
-    times = [c['Time'] for c in comments]
-    
-    # 全部预测
-    sentiments = []
-    probs_list = []
-    for text in texts:
-        res = analyzer.predict(text)
-        sentiments.append(res['class'])
-        probs_list.append(res['probs'])
+        # 全部预测
+        sentiments = []
+        probs_list = []
+        for text in texts:
+            res = analyzer.predict(text)
+            sentiments.append(res['class'])
+            probs_list.append(res['probs'])
+            
+        # 保存至 SQLite 进行持久化 (INSERT OR IGNORE 处理重复)
+        print(f"Saving {len(comments)} comments to SQLite database...")
+        save_comments(aid, comments, sentiments, probs_list, Config.ID2LABEL)
+            
+        # 生成可视化结果
+        html_wordcloud = generate_wordcloud(texts, sentiments, Config.ID2LABEL)
+        html_trend = generate_trend_line(times, sentiments, Config.ID2LABEL)
+        html_pie = generate_pie_chart(sentiments, Config.ID2LABEL)
         
-    # 保存至 SQLite 进行持久化 (INSERT OR IGNORE 处理重复)
-    print(f"Saving {len(comments)} comments to SQLite database...")
-    save_comments(aid, comments, sentiments, probs_list, Config.ID2LABEL)
+        # 高危言论表
+        df_risk = get_high_risk_comments(comments, sentiments, probs_list, Config.ID2LABEL)
         
-    # 生成可视化结果
-    html_wordcloud = generate_wordcloud(texts, sentiments, Config.ID2LABEL)
-    html_trend = generate_trend_line(times, sentiments, Config.ID2LABEL)
-    html_pie = generate_pie_chart(sentiments, Config.ID2LABEL)
-    
-    # 高危言论表
-    df_risk = get_high_risk_comments(comments, sentiments, probs_list, Config.ID2LABEL)
-    
-    return html_wordcloud, html_trend, html_pie, df_risk, gr.update(visible=True), success_btn
+        # 返回结果的同时，将原始数据存入 State
+        session_data = {
+            "comments": comments,
+            "sentiments": sentiments,
+            "probs": probs_list
+        }
+        
+        return html_wordcloud, html_trend, html_pie, df_risk, gr.update(visible=True), success_btn, session_data
+
+    except Exception as e:
+        print(f"Error in analyze_video: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return f"<h3 style='color:red'>分析过程发生错误: {str(e)}</h3>", "", "", pd.DataFrame(), gr.update(visible=False), error_btn, None
 
 # --- 分析历史管理函数 ---
 
@@ -101,46 +119,121 @@ def load_history_list():
     if not videos:
         return gr.update(choices=[], value=None), "暂无分析记录"
     
-    options = [f"{v['aid']} (共{v['comment_count']}条, 最近:{v['latest_comment_time']})" for v in videos]
+    options = []
+    for v in videos:
+        display_name = v['title'] if v.get('title') else "未知标题"
+        options.append(f"{display_name} ({v['aid']}) [共{v['comment_count']}条, 最近:{v['latest_comment_time']}]")
+    
     return gr.update(choices=options, value=None), f"成功加载 {len(options)} 条历史记录"
 
 def load_history(selected_option):
     """加载选中的历史数据并回显"""
     if not selected_option:
-        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), "请先选择历史记录"
+        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), "请先选择历史记录", None
     
-    aid = selected_option.split(' ')[0]
-    comments = get_comments_by_aid(aid)
+    # 从格式为 "标题 (AID) [...]" 的字符串中通过正则提取 AID
+    import re
+    match = re.search(r'\(([^)]+)\)', selected_option)
+    if not match:
+        # 兜底：尝试原来的空格分隔方式
+        aid = selected_option.split(' ')[0]
+    else:
+        aid = match.group(1)
+
+    comments_db = get_comments_by_aid(aid)
     
-    if not comments:
-        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), "该记录数据为空"
+    if not comments_db:
+        return gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), "该记录数据为空", None
     
-    texts = [c['message'] for c in comments]
-    times = [c['comment_time'] for c in comments]
-    sentiments = [Config.LABEL2ID.get(c['sentiment_label'], 0) for c in comments]
-    # 构建伪 probs (为了复用 visualization 逻辑)
+    # 转换为 analyze_video 兼容的格式
+    comments = []
+    sentiments = []
     probs_list = []
-    for c in comments:
+    
+    for c in comments_db:
+        comments.append({
+            'Username': c['username'],
+            'Message': c['message'],
+            'Likes': c['likes'],
+            'Time': c['comment_time']
+        })
+        s_idx = Config.LABEL2ID.get(c['sentiment_label'], 0)
+        sentiments.append(s_idx)
+        # 构建特征伪概率
         p = [0.0] * Config.NUM_CLASSES
-        idx = Config.LABEL2ID.get(c['sentiment_label'], 0)
-        p[idx] = c['confidence']
+        p[s_idx] = c['confidence']
         probs_list.append(p)
 
-    # 构造原格式 comments 以便复用 get_high_risk_comments
-    orig_comments = [{'Username': c['username'], 'Message': c['message'], 'Likes': c['likes'], 'Time': c['comment_time']} for c in comments]
+    texts = [c['Message'] for c in comments]
+    times = [c['Time'] for c in comments]
 
     html_wordcloud = generate_wordcloud(texts, sentiments, Config.ID2LABEL)
     html_trend = generate_trend_line(times, sentiments, Config.ID2LABEL)
     html_pie = generate_pie_chart(sentiments, Config.ID2LABEL)
-    df_risk = get_high_risk_comments(orig_comments, sentiments, probs_list, Config.ID2LABEL)
+    df_risk = get_high_risk_comments(comments, sentiments, probs_list, Config.ID2LABEL)
     
-    return html_wordcloud, html_trend, html_pie, df_risk, gr.update(visible=True), f"已成功回显 AID: {aid} 的分析结果"
+    session_data = {
+        "comments": comments,
+        "sentiments": sentiments,
+        "probs": probs_list
+    }
+    
+    return html_wordcloud, html_trend, html_pie, df_risk, gr.update(visible=True), f"已成功回显 AID: {aid} 的分析结果", session_data
+
+def apply_filters(session_data, keyword, sentiment_filters):
+    """
+    根据筛选条件对已分析数据进行过滤
+    """
+    if not session_data:
+        return gr.update(), gr.update(), gr.update(), gr.update(), "请先进行视频分析"
+
+    comments = session_data["comments"]
+    sentiments = session_data["sentiments"]
+    probs = session_data["probs"]
+
+    # 1. 过滤：关键词和情感分类
+    filtered_comments = []
+    filtered_sentiments = []
+    filtered_probs = []
+    
+    allowed_ids = [Config.LABEL2ID[s] for s in sentiment_filters] if sentiment_filters else list(Config.ID2LABEL.keys())
+
+    for c, s, p in zip(comments, sentiments, probs):
+        if keyword and keyword.strip().lower() not in c['Message'].lower():
+            continue
+        if s not in allowed_ids:
+            continue
+        
+        filtered_comments.append(c)
+        filtered_sentiments.append(s)
+        filtered_probs.append(p)
+
+    if not filtered_comments:
+        return "", "", "", pd.DataFrame(), f"筛选后结果为空"
+
+    # 重新生成可视化展示块 (全量符合条件的数据)
+    texts = [c['Message'] for c in filtered_comments]
+    times = [c['Time'] for c in filtered_comments]
+
+    html_wordcloud = generate_wordcloud(texts, filtered_sentiments, Config.ID2LABEL)
+    html_trend = generate_trend_line(times, filtered_sentiments, Config.ID2LABEL)
+    html_pie = generate_pie_chart(filtered_sentiments, Config.ID2LABEL)
+    df_risk = get_high_risk_comments(filtered_comments, filtered_sentiments, filtered_probs, Config.ID2LABEL)
+
+    return html_wordcloud, html_trend, html_pie, df_risk, f"筛选完成：共 {len(filtered_comments)} 条符合条件的数据"
 
 def delete_history(selected_option):
     """删除选中记录"""
     if not selected_option:
         return gr.update(), "未选中记录"
-    aid = selected_option.split(' ')[0]
+    
+    import re
+    match = re.search(r'\(([^)]+)\)', selected_option)
+    if not match:
+        aid = selected_option.split(' ')[0]
+    else:
+        aid = match.group(1)
+
     delete_video_comments(aid)
     # 重新加载列表
     new_choices_update, msg = load_history_list()
@@ -170,7 +263,7 @@ with gr.Blocks(title="情感分析系统") as demo:
         gr.Markdown(
             """
             # 🚀 跨模态文本情感分析与舆情监测系统
-            ### 模型架构 **Roberta-wwm** | 支持 **6类** 精细情感分析 | 实时分析舆情风险
+            ### 模型架构 **Roberta-wwm** | 支持 **7类** 精细情感分析 | 实时分析舆情风险
             """,
             elem_classes="header-text"
         )
@@ -214,6 +307,9 @@ with gr.Blocks(title="情感分析系统") as demo:
                             )
 
             with gr.TabItem("📺 B站视频分析 (舆情监测)"):
+                # 定义 Session 状态存储当前的分析数据 (内存缓存)
+                session_data = gr.State(None)
+
                 with gr.Row(variant="panel"):
                     with gr.Column(scale=2):
                         video_url = gr.Textbox(
@@ -231,13 +327,32 @@ with gr.Blocks(title="情感分析系统") as demo:
                         )
                     with gr.Column(scale=1):
                         analyze_video_btn = gr.Button("🚀 开启视频情感分析", variant="primary", size="lg")
-                        
+                
+                # --- 新增分析结果筛选面板 ---
+                with gr.Row(variant="panel", elem_id="filter_panel"):
+                    with gr.Column(scale=2):
+                        filter_keyword = gr.Textbox(
+                            label="🔍 关键词搜索 (Search in Comments)",
+                            placeholder="输入关键词实时过滤内容...",
+                            lines=1
+                        )
+                    with gr.Column(scale=3):
+                        filter_sentiment = gr.CheckboxGroup(
+                            choices=list(Config.ID2LABEL.values()),
+                            value=list(Config.ID2LABEL.values()),
+                            label="🎭 情感类别过滤 (Sentiment Filter)",
+                            interactive=True,
+                        )
+                    with gr.Column(scale=1):
+                        filter_status = gr.Markdown("💡 *建议结合分布图进行时间轴缩放*")
+                        reset_filter_btn = gr.Button("🔄 重置所有筛选", variant="secondary")
+
                 gr.Markdown("---")
                 
                 with gr.Column(visible=False) as result_area:
                     with gr.Row():
                         with gr.Column(scale=1):
-                            gr.Markdown("### 🍡 情感关联词云 (6类颜色映射)")
+                            gr.Markdown("### 🍡 情感关联词云 (TF-IDF 权重)")
                             cloud_html = gr.HTML(elem_classes="echart-box")
                         with gr.Column(scale=1):
                             gr.Markdown("### 🍰 评论情感比例分布")
@@ -313,7 +428,24 @@ with gr.Blocks(title="情感分析系统") as demo:
     ).then(
         fn=analyze_video,
         inputs=[video_url, max_comm_slider],
-        outputs=[cloud_html, trend_html, pie_html, risk_table, result_area, analyze_video_btn]
+        outputs=[cloud_html, trend_html, pie_html, risk_table, result_area, analyze_video_btn, session_data]
+    )
+
+    # --- 筛选联动事件 ---
+    filter_inputs = [session_data, filter_keyword, filter_sentiment]
+    filter_outputs = [cloud_html, trend_html, pie_html, risk_table, filter_status]
+    
+    filter_keyword.change(fn=apply_filters, inputs=filter_inputs, outputs=filter_outputs)
+    filter_sentiment.change(fn=apply_filters, inputs=filter_inputs, outputs=filter_outputs)
+
+    def reset_filters():
+        return "", list(Config.ID2LABEL.values())
+    
+    reset_filter_btn.click(
+        fn=reset_filters, 
+        outputs=[filter_keyword, filter_sentiment]
+    ).then(
+        fn=apply_filters, inputs=filter_inputs, outputs=filter_outputs
     )
     
     # Event handlers for Tab 2 (History Management)
@@ -325,7 +457,10 @@ with gr.Blocks(title="情感分析系统") as demo:
     load_hist_btn.click(
         fn=load_history,
         inputs=[history_dropdown],
-        outputs=[cloud_html, trend_html, pie_html, risk_table, result_area, history_status]
+        outputs=[cloud_html, trend_html, pie_html, risk_table, result_area, history_status, session_data]
+    ).then(
+        fn=reset_filters,
+        outputs=[filter_keyword, filter_sentiment]
     )
     
     delete_hist_btn.click(
@@ -340,4 +475,9 @@ with gr.Blocks(title="情感分析系统") as demo:
     )
 
 if __name__ == "__main__":
-    demo.launch(server_name="127.0.0.1", server_port=7863, theme=theme, css=css)
+    # 尝试使用指定端口启动，如果冲突则自动寻找可用端口
+    try:
+        demo.launch(server_name="127.0.0.1", server_port=7863, theme=theme, css=css)
+    except OSError:
+        print("Port 7863 is occupied, trying to find an available port...")
+        demo.launch(server_name="127.0.0.1", theme=theme, css=css)

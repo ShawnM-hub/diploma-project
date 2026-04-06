@@ -4,9 +4,9 @@ from transformers import BertModel, BertPreTrainedModel
 from .config import Config
 
 class SentimentClassifier(nn.Module):
-    def __init__(self, n_classes, model_name):
+    def __init__(self, n_classes, model_name, local_files_only=False):
         super(SentimentClassifier, self).__init__()
-        self.bert = BertModel.from_pretrained(model_name)
+        self.bert = BertModel.from_pretrained(model_name, local_files_only=local_files_only)
         # Multi-Sample Dropout: 5 dropout layers with same keep probability
         self.dropouts = nn.ModuleList([nn.Dropout(p=0.3) for _ in range(5)])
         self.out = nn.Linear(self.bert.config.hidden_size, n_classes)

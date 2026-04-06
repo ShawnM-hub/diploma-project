@@ -8,8 +8,15 @@ import os
 class SentimentAnalyzer:
     def __init__(self):
         self.device = Config.DEVICE
-        self.tokenizer = BertTokenizer.from_pretrained(Config.MODEL_NAME)
-        self.model = SentimentClassifier(Config.NUM_CLASSES, Config.MODEL_NAME)
+        
+        # Determine if we should use local files only
+        use_local = os.path.isdir(Config.MODEL_NAME)
+        
+        print(f"[*] Initializing Tokenizer from: {Config.MODEL_NAME} (Local: {use_local})")
+        self.tokenizer = BertTokenizer.from_pretrained(Config.MODEL_NAME, local_files_only=use_local)
+        
+        print(f"[*] Initializing Base Model from: {Config.MODEL_NAME} (Local: {use_local})")
+        self.model = SentimentClassifier(Config.NUM_CLASSES, Config.MODEL_NAME, local_files_only=use_local)
         
         model_path = os.path.join(Config.MODEL_SAVE_PATH, Config.BEST_MODEL_NAME)
         if os.path.exists(model_path):
